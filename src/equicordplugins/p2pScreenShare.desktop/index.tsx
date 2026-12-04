@@ -7,6 +7,7 @@
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { ScreenshareIcon } from "@components/Icons";
 import { EquicordDevs } from "@utils/constants";
+import { getIntlMessage } from "@utils/discord";
 import definePlugin from "@utils/types";
 import type { User } from "@vencord/discord-types";
 import { FluxDispatcher, Menu, SelectedChannelStore } from "@webpack/common";
@@ -16,7 +17,7 @@ import { renderTile, startWatching } from "./ui";
 
 const userContext: NavContextMenuPatchCallback = (children, { user }: { user?: User; }) => {
     if (!user || !isLive(user.id)) return;
-    children.push(<Menu.MenuItem id="vc-p2p-watch" label="Watch Stream" icon={ScreenshareIcon} action={() => startWatching(user.id)} />);
+    children.push(<Menu.MenuItem id="vc-p2p-watch" label={getIntlMessage("WATCH_STREAM")} icon={ScreenshareIcon} action={() => startWatching(user.id)} />);
 };
 
 export default definePlugin({
