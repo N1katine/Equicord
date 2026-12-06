@@ -42,6 +42,8 @@ misc/bundle
 # intl scripts
 misc/scripts
 
+.env
+
 # superpowers
 docs/superpowers/
 .superpowers/
