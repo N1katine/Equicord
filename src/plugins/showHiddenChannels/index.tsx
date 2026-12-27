@@ -210,8 +210,8 @@ export default definePlugin({
                     "renderEditButton",
                     "renderInviteButton",
                 ].map(func => ({
-                    match: new RegExp(`(?<=${func}\\(\\){)`, "g"), // Global because Discord has multiple declarations of the same functions
-                    replace: "if($self.isHiddenChannel(this?.props?.channel))return null;"
+                    match: new RegExp(`${func}\\(\\){`, "g"), // Global because Discord has multiple declarations of the same functions
+                    replace: "$&if($self.isHiddenChannel(this?.props?.channel))return null;"
                 }))
             ]
         },
@@ -219,8 +219,8 @@ export default definePlugin({
             find: "VoiceChannel.renderPopout: There must always be something to render",
             replacement: {
                 // Render null instead of the open chat button if the channel is hidden
-                match: /(?<=renderOpenChatButton=\(\)=>{)/g, // Global because both voice and stage channel items declare it
-                replace: "if($self.isHiddenChannel(this?.props?.channel))return null;"
+                match: /renderOpenChatButton=\(\)=>{/g, // Global because both voice and stage channel items declare it
+                replace: "$&if($self.isHiddenChannel(this?.props?.channel))return null;"
             }
         },
         {
@@ -233,7 +233,7 @@ export default definePlugin({
             }
         },
         {
-            find: "UNREAD_IMPORTANT:",
+            find: "CHANNEL(void 0===",
             predicate: () => settings.store.showMode !== ShowMode.LockIcon,
             replacement: [
                 // Add the hidden eye icon if the channel is hidden
@@ -251,7 +251,7 @@ export default definePlugin({
             ]
         },
         {
-            find: "UNREAD_IMPORTANT:",
+            find: "CHANNEL(void 0===",
             predicate: () => settings.store.channelStyle === ChannelStyle.Muted,
             replacement: [
                 // Make the channel appear as muted if it's hidden
@@ -288,30 +288,30 @@ export default definePlugin({
             replacement: [
                 {
                     // Render the chat view instead of the voice or stage call
-                    match: /(?<=shouldRenderCall\(\){)/,
-                    replace: "if($self.shouldShowLockScreen(this?.props?.channel))return false;"
+                    match: /shouldRenderCall\(\){/,
+                    replace: "$&if($self.shouldShowLockScreen(this?.props?.channel))return false;"
                 },
                 {
                     // Hide the announcement follow button
-                    match: /(?<=renderFollowButton=\(\)=>{)/,
-                    replace: "if($self.shouldShowLockScreen(this?.props?.channel))return null;"
+                    match: /renderFollowButton=\(\)=>{/,
+                    replace: "$&if($self.shouldShowLockScreen(this?.props?.channel))return null;"
                 },
                 {
                     // Remove all header toolbar buttons, both desktop and mobile
-                    match: /(?<="Missing channel in Channel\.renderHeaderToolbar"\);let (\i)=\[\];)/g,
-                    replace: (_, toolbar) => `if($self.shouldShowLockScreen(this?.props?.channel))return ${toolbar};`
+                    match: /"Missing channel in Channel\.renderHeaderToolbar"\);let (\i)=\[\];/g,
+                    replace: (m, toolbar) => `${m}if($self.shouldShowLockScreen(this?.props?.channel))return ${toolbar};`
                 },
                 {
-                    match: /(?<=hideSearch:(\i)\.isDirectory\(\))/,
-                    replace: (_, channel) => `||$self.shouldShowLockScreen(${channel})`
+                    match: /hideSearch:(\i)\.isDirectory\(\)/,
+                    replace: (m, channel) => `${m}||$self.shouldShowLockScreen(${channel})`
                 },
                 {
-                    match: /(?<=renderSidebar\(\){)/,
-                    replace: "if($self.shouldShowLockScreen(this?.props?.channel))return null;"
+                    match: /renderSidebar\(\){/,
+                    replace: "$&if($self.shouldShowLockScreen(this?.props?.channel))return null;"
                 },
                 {
-                    match: /(?<=renderChat\(\){)/,
-                    replace: "if($self.shouldShowLockScreen(this?.props?.channel))return $self.HiddenChannelLockScreen({channel:this?.props?.channel});"
+                    match: /renderChat\(\){/,
+                    replace: "$&if($self.shouldShowLockScreen(this?.props?.channel))return $self.HiddenChannelLockScreen({channel:this?.props?.channel});"
                 }
             ]
         },
@@ -376,8 +376,8 @@ export default definePlugin({
             find: ",openChatWithoutConnecting:",
             replacement: {
                 // Show inside voice channel instead of trying to join them when clicking on a channel mention
-                match: /(?<=getChannel\(\i\);if\(null!=(\i))(?=&&.{0,100}?selectVoiceChannel)/,
-                replace: (_, channel) => `&&!$self.isHiddenChannel(${channel})`
+                match: /(getChannel\(\i\);if\(null!=(\i))(?=&&.{0,100}?selectVoiceChannel)/,
+                replace: (_, prefix, channel) => `${prefix}&&!$self.isHiddenChannel(${channel})`
             }
         },
         {
@@ -399,8 +399,8 @@ export default definePlugin({
             find: "GuildTooltip - ",
             replacement: {
                 // Make GuildChannelStore.getChannels return hidden channels
-                match: /(?<=getChannels\(\i)(?=\))/,
-                replace: ",true"
+                match: /getChannels\(\i(?=\))/,
+                replace: "$&,true"
             }
         },
         {
@@ -443,46 +443,58 @@ export default definePlugin({
     },
 
     canMentionHiddenChannel(channel: Channel | undefined) {
-        if (channel == null) {
+        try {
+            if (channel == null) {
+                return false;
+            }
+
+            return this.isHiddenChannel(channel) && matchesChannelFilter(channel);
+        } catch (e) {
             return false;
         }
-
-        return this.isHiddenChannel(channel) && matchesChannelFilter(channel);
     },
 
     shouldShowLockScreen(channel: Channel | undefined) {
-        // Someone with permissions can move us into a locked voice channel, so render the call there
-        if (channel?.id === SelectedChannelStore.getVoiceChannelId()) {
+        try {
+            // Someone with permissions can move us into a locked voice channel, so render the call there
+            if (channel?.id === SelectedChannelStore.getVoiceChannelId()) {
+                return false;
+            }
+
+            return this.isHiddenChannel(channel, true);
+        } catch (e) {
             return false;
         }
-
-        return this.isHiddenChannel(channel, true);
     },
 
     resolveGuildChannels(channelGroups: GuildChannelGroups, shouldIncludeHidden: boolean) {
-        if (shouldIncludeHidden) {
+        try {
+            if (shouldIncludeHidden) {
+                return channelGroups;
+            }
+
+            const isVisibleEntry = (entry: GuildChannelEntry) => {
+                if (isUncategorizedPlaceholder(entry) || entry.channel.id === null) {
+                    return true;
+                }
+
+                return !this.isHiddenChannel(entry.channel);
+            };
+
+            const visibleChannelGroups: GuildChannelGroups = {};
+
+            for (const [groupKey, groupValue] of Object.entries(channelGroups)) {
+                if (Array.isArray(groupValue)) {
+                    visibleChannelGroups[groupKey] = groupValue.filter(isVisibleEntry);
+                } else {
+                    visibleChannelGroups[groupKey] = groupValue;
+                }
+            }
+
+            return visibleChannelGroups;
+        } catch (e) {
             return channelGroups;
         }
-
-        const isVisibleEntry = (entry: GuildChannelEntry) => {
-            if (isUncategorizedPlaceholder(entry) || entry.channel.id === null) {
-                return true;
-            }
-
-            return !this.isHiddenChannel(entry.channel);
-        };
-
-        const visibleChannelGroups: GuildChannelGroups = {};
-
-        for (const [groupKey, groupValue] of Object.entries(channelGroups)) {
-            if (Array.isArray(groupValue)) {
-                visibleChannelGroups[groupKey] = groupValue.filter(isVisibleEntry);
-            } else {
-                visibleChannelGroups[groupKey] = groupValue;
-            }
-        }
-
-        return visibleChannelGroups;
     },
 
     HiddenChannelLockScreen: ErrorBoundary.wrap(HiddenChannelLockScreen),

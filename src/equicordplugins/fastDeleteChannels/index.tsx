@@ -5,6 +5,7 @@
  */
 
 import { definePluginSettings } from "@api/Settings";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Constants, PermissionsBits, PermissionStore, React, RestAPI, useCallback, useEffect, useState } from "@webpack/common";
@@ -81,22 +82,22 @@ export default definePlugin({
         // TY TypingIndicator
         // Normal Channels
         {
-            find: "UNREAD_IMPORTANT:",
+            find: "CHANNEL(void 0===",
             replacement: {
                 match: /\.Children\.count.+?:null(?<=,channel:(\i).+?)/,
-                replace: "$&,$self.TrashIcon($1)"
+                replace: "$&,$self.renderTrashIcon({channel:$1})"
             }
         },
         // Threads
         {
-            find: "18V16H9v2H6Zm3",
+            find: "collapsedMax:6,voiceStates:",
             replacement: {
                 match: /mentionsCount:\i.+?null(?<=channel:(\i).+?)/,
-                replace: "$&,$self.TrashIcon($1)"
+                replace: "$&,$self.renderTrashIcon({channel:$1})"
             }
         }
     ],
-    TrashIcon: channel => {
+    renderTrashIcon: ErrorBoundary.wrap(({ channel }) => {
         const show = showIcon();
 
         if (!show || !PermissionStore.can(PermissionsBits.MANAGE_CHANNELS, channel)) return null;
@@ -125,5 +126,5 @@ export default definePlugin({
                 </svg>
             </span>
         );
-    }
+    }, { noop: true })
 });
