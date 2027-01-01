@@ -7,9 +7,10 @@
 import { proxyLazy } from "@utils/lazy";
 import { Logger } from "@utils/Logger";
 import { PluginNative } from "@utils/types";
+import type { Channel } from "@vencord/discord-types";
 import { ApplicationStreamPresets } from "@vencord/discord-types/enums";
-import { findLazy } from "@webpack";
-import { ApplicationStreamingSettingsStore, ChannelRTCStore, ChannelStore, Flux, FluxDispatcher, SelectedChannelStore, SelectedGuildStore, showToast, UserStore, useStateFromStores, VoiceStateStore } from "@webpack/common";
+import { findByCodeLazy, findLazy } from "@webpack";
+import { ApplicationStreamingSettingsStore, ChannelRTCStore, ChannelStore, Flux, FluxDispatcher, PermissionsBits, SelectedChannelStore, SelectedGuildStore, showToast, UserStore, useStateFromStores, VoiceStateStore } from "@webpack/common";
 
 type Message = { t: "state"; viewers: string[]; } | { t: "preview"; img: string; } | { t: "watch"; } | { t: "unwatch"; } | { t: "sdp"; sdp: string; };
 
@@ -80,7 +81,8 @@ interface StreamAction {
 
 const Native = VencordNative.pluginHelpers.P2PScreenShare as PluginNative<typeof import("./native")>;
 const logger = new Logger("P2PScreenShare");
-const VideoGuard: { k: { getConfig(o: { location: string; }): { videoEnabled: boolean; }; }; } = findLazy(m => typeof m?.M === "string" && m.M.includes("community-in-brazil"));
+const computePermissions: (options: { user: string; context: Channel; }) => bigint = findByCodeLazy(".getCurrentUser()", ".computeLurkerPermissionsAllowList()");
+const VideoGuard:{ k: { getConfig(o: { location: string; }): { videoEnabled: boolean; }; }; } = findLazy(m => typeof m?.M === "string" && m.M.includes("community-in-brazil"));
 
 let peer: Peer | null = null;
 let stream: MediaStream | null = null;
@@ -176,6 +178,15 @@ export function getActiveP2PStream(participant: { stream: Stream; }) {
 
 const isMember = (userId: string) => !!streamChannelId && !!VoiceStateStore.getVoiceStateForChannel(streamChannelId, userId);
 
+function canPreview(userId: string) {
+    if (isMember(userId)) return true;
+    const channel = streamChannelId ? ChannelStore.getChannel(streamChannelId) : undefined;
+    if (!channel) return false;
+    if (!channel.guild_id) return channel.recipients.includes(userId);
+    const need = PermissionsBits.VIEW_CHANNEL | PermissionsBits.CONNECT;
+    return (computePermissions({ user: userId, context: channel }) & need) === need;
+}
+
 function isWatcher(userId: string) {
     if (userId === me()) return watching.size > 0;
     return viewers.has(userId) || [...live.values()].some(l => l.viewers.includes(userId));
@@ -256,7 +267,7 @@ function startPreviews(s: MediaStream) {
         canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
         const img = canvas.toDataURL("image/jpeg", 0.7);
         myPreview = img;
-        links.forEach((c, userId) => c.open && isMember(userId) && c.send({ t: "preview", img }));
+        links.forEach((c, userId) => c.open && canPreview(userId) && c.send({ t: "preview", img }));
         notify();
     };
     setTimeout(snap, 1000);
@@ -480,7 +491,7 @@ function attachLink(conn: DataConnection, userId: string) {
         conn.peerConnection.onnegotiationneeded = () => negotiate(conn).catch(e => logger.warn("Could not renegotiate the stream", e));
         if (viewers.has(userId) && stream) setTracks(conn.peerConnection, stream.getTracks());
         conn.send({ t: "state", viewers: [...viewers.keys()] });
-        if (myPreview && isMember(userId)) conn.send({ t: "preview", img: myPreview });
+        if (myPreview && canPreview(userId)) conn.send({ t: "preview", img: myPreview });
         logRoute(conn, userId).catch(() => null);
     });
     conn.on("data", d => {
