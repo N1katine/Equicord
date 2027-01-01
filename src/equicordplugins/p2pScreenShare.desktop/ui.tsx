@@ -56,3 +56,10 @@ export function renderTile({ participant, selected, width }: TileProps, Ended: C
     if (ownerId === UserStore.getCurrentUser().id || w) return <TileVideo userId={ownerId} />;
     return null;
 }
+
+export function renderPip(participant: TileProps["participant"]) {
+    if (!isP2PStream(participant.stream)) return null;
+    const { ownerId } = participant.stream;
+    const w = getWatching(ownerId);
+    return ownerId === UserStore.getCurrentUser().id || (w && !w.ended) ? <TileVideo userId={ownerId} /> : null;
+}

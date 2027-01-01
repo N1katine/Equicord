@@ -12,8 +12,8 @@ import definePlugin from "@utils/types";
 import type { User } from "@vencord/discord-types";
 import { FluxDispatcher, Menu, SelectedChannelStore } from "@webpack/common";
 
-import { activeP2PStreams, getActiveP2PStream, getGoLiveSource, getP2PStream, interceptStreamActions, isActiveP2PKey, isLive, isP2PStream, isPreexistingLive, liveOwnersIn, myStream, onVoiceChannel, p2pRoute, P2PStore, p2pViewerIds, stopStream, stopWatcher, unwatchSelected, useP2P, usePreview, useStreaming, useWatchingIn } from "./net";
-import { renderTile, startWatching } from "./ui";
+import { activeP2PStreams, getActiveP2PStream, getGoLiveSource, getP2PStream, interceptStreamActions, isActiveP2PKey, isLive, isP2PStream, isPreexistingLive, lastP2PStream, liveOwnersIn, myStream, onVoiceChannel, p2pRoute, P2PStore, p2pViewerIds, stopStream, stopWatcher, unwatchSelected, useP2P, usePreview, useStreaming, useWatchingIn } from "./net";
+import { renderPip, renderTile, startWatching } from "./ui";
 
 const userContext: NavContextMenuPatchCallback = (children, { user }: { user?: User; }) => {
     if (!user || !isLive(user.id)) return;
@@ -208,6 +208,37 @@ export default definePlugin({
             }
         },
         {
+            find: ".setPipOpen(!0)",
+            replacement: [
+                {
+                    match: /if\(!(\i\.\i\.supports\(\i\.\i\.VIDEO\))\|\|(?=\i\.\i\.getWindowOpen\()/,
+                    replace: "if(!($1||$self.activeP2PStreams().length>0)||"
+                },
+                {
+                    match: /(\i\.\i\.getAllActiveStreams\(\))(\.some\(\i=>!\i\.\i\.isParticipantPoppedOut)/,
+                    replace: "$1.concat($self.activeP2PStreams())$2"
+                },
+                {
+                    match: /(setPipOpen\(!0\),void\(\i=\i\)\)\}class \i extends \i\.\i\{_initialize\(\)\{)(\i\.\i\.addChangeListener\((\i)\),[^}]+\}_terminate\(\)\{)/,
+                    replace: "$1$self.P2PStore.addChangeListener($3),$2$self.P2PStore.removeChangeListener($3),"
+                }
+            ]
+        },
+        {
+            find: 'displayName="VideoSpeakerStore"',
+            replacement: {
+                match: /(\i\.\i\.getLastActiveStream\(\))/,
+                replace: "($1??$self.lastP2PStream())"
+            }
+        },
+        {
+            find: 'video_layout:"pip"',
+            replacement: {
+                match: /(\(0,\i\.\i\)\((\i)\)\?\i=)(\(0,\i\.jsx\)\(\i\.\i,\{streamKey:\2\.id,paused:this\.streamerPaused)/,
+                replace: "$1$self.renderPip($2)??$3"
+            }
+        },
+        {
             find: 'return"stream_user_left"',
             replacement: [
                 {
@@ -250,8 +281,10 @@ export default definePlugin({
     getActiveP2PStream,
     isActiveP2PKey,
     renderTile,
+    renderPip,
     P2PStore,
     activeP2PStreams,
+    lastP2PStream,
     liveOwnersIn,
     p2pViewerIds,
     isPreexistingLive,

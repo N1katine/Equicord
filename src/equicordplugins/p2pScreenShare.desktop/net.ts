@@ -158,7 +158,8 @@ export const liveOwnersIn = (channelId: string) => [
     ...(watcherChannelId === channelId ? live.keys() : [])
 ];
 export const activeP2PStreams = () => [myStream(), ...Array.from(watching, ([userId, w]) => streamFor(w.channelId, userId))].filter(s => s != null);
-export const isPreexistingLive = (userId: string) => !!live.get(userId)?.preexisting;
+export const lastP2PStream = () => activeP2PStreams().at(-1) ?? null;
+export const isPreexistingLive =(userId: string) => !!live.get(userId)?.preexisting;
 
 export function p2pViewerIds(key: string) {
     if (!isActiveP2PKey(key)) return;
