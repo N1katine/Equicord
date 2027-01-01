@@ -35,14 +35,21 @@ export default definePlugin({
                     replace: "let vcP2P=$self.useP2P($1.id);$&"
                 },
                 {
-                    match: /(\i)(&&\i\.push\(\(0,\i\.jsx\)\(\i\.\i,\{size:\i\.\i\.Sizes\.SMALL\},"stream"\)\))/,
-                    replace: "(vcP2P.live||$1)$2"
+                    match: /(\i)(&&\i\.push\(\(0,\i\.jsx\)\(\i\.\i,\{size:\i\.\i\.Sizes\.SMALL)(\},"stream"\)\))/,
+                    replace: "(vcP2P.live||$1)$2,vcText:vcP2P.live?\"P2P\":void 0$3"
                 },
                 {
                     match: /(\i)(&&\i\.push\(\(0,\i\.jsx\)\(\i\.\i,\{text:[^{}]{0,60},children:\(0,\i\.jsx\)\(\i\.EyeIcon,)/,
                     replace: "(vcP2P.watching||$1)$2"
                 }
             ]
+        },
+        {
+            find: ".hOnBrr,{count:",
+            replacement: {
+                match: /(\i)=(null!=(\i)&&\3>1\?\i\.intl\.formatToPlainString\([^)]+\):\i\.intl\.string\([^)]+\))/,
+                replace: "$1=arguments[0].vcText??($2)"
+            }
         },
         {
             find: 'location:"VoiceUserPopout"',
