@@ -65,11 +65,17 @@ export default definePlugin({
             ]
         },
         {
-            find: /\{previewUrl:\i,isLoading:\i\}=\(0,\i\.\i\)\(\i\.guildId,\i\.channelId,\i\.ownerId\)/,
-            replacement: {
-                match: /\{previewUrl:(\i),isLoading:(\i)\}=\(0,(\i\.\i)\)\((\i)\.guildId,\i\.channelId,\i\.ownerId\)/,
-                replace: "{previewUrl:$1,isLoading:$2}=$self.usePreview($4,(0,$3)($4.guildId,$self.isP2PStream($4)?null:$4.channelId,$4.ownerId))"
-            }
+            find: "shouldFetchPreview:!",
+            replacement: [
+                {
+                    match: /\{let (\i)=(null==(\i)\|\|null==(\i),)/,
+                    replace: "{let vcP2P=$self.usePreview($3,$4),$1=null!=vcP2P||$2"
+                },
+                {
+                    match: /(\i\|\|!\i\)\?)(\{previewUrl:void 0,isLoading:!1\})/,
+                    replace: "$1vcP2P??$2"
+                }
+            ]
         },
         {
             find: '"__EMBEDDED_ACTIVITIES__"',

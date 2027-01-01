@@ -182,9 +182,12 @@ export const useP2P = (userId: string) => ({
     watching: useStateFromStores([P2PStore], () => isWatcher(userId))
 });
 
-export function usePreview<T>(s: Stream, native: T) {
-    const preview = useStateFromStores([P2PStore], () => isP2PStream(s) && isLive(s.ownerId) ? (s.ownerId === me() ? myPreview : live.get(s.ownerId)?.preview) ?? null : undefined);
-    return preview === undefined ? native : { previewUrl: preview, isLoading: false };
+export function usePreview(channelId: string | null, ownerId: string | null) {
+    const preview = useStateFromStores([P2PStore], () => {
+        if (!channelId || !ownerId || !isLive(ownerId) || !getP2PStream(ownerId, channelId)) return undefined;
+        return (ownerId === me() ? myPreview : live.get(ownerId)?.preview) ?? null;
+    });
+    return preview === undefined ? null : { previewUrl: preview, isLoading: false };
 }
 
 export const useTileStream = (userId: string) => useStateFromStores([P2PStore], () => userId === me() ? stream : watching.get(userId)?.stream ?? null);
