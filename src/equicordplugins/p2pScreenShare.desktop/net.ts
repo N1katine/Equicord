@@ -9,7 +9,7 @@ import { Logger } from "@utils/Logger";
 import { PluginNative } from "@utils/types";
 import { ApplicationStreamPresets } from "@vencord/discord-types/enums";
 import { findLazy } from "@webpack";
-import { ApplicationStreamingSettingsStore, ChannelRTCStore, ChannelStore, Flux, FluxDispatcher, SelectedChannelStore, showToast, UserStore, useStateFromStores, VoiceStateStore } from "@webpack/common";
+import { ApplicationStreamingSettingsStore, ChannelRTCStore, ChannelStore, Flux, FluxDispatcher, SelectedChannelStore, SelectedGuildStore, showToast, UserStore, useStateFromStores, VoiceStateStore } from "@webpack/common";
 
 type Message = { t: "state"; viewers: string[]; } | { t: "preview"; img: string; } | { t: "watch"; } | { t: "unwatch"; } | { t: "sdp"; sdp: string; };
 
@@ -50,6 +50,7 @@ interface DesktopConstraints extends MediaTrackConstraints {
 
 interface Live {
     conn: DataConnection;
+    channelId: string;
     viewers: string[];
     preview?: string;
     preexisting: boolean;
@@ -147,7 +148,7 @@ export const isP2PStream = (s: Stream | null) => s != null && p2pStreams.has(s);
 export const streamKeyFor = (userId: string, channelId: string) => keyOf(streamFor(channelId, userId));
 
 export function getP2PStream(userId: string, channelId: string) {
-    const liveHere = userId === me() ? streamChannelId === channelId : live.has(userId) && watcherChannelId === channelId;
+    const liveHere = userId === me() ? streamChannelId === channelId : live.get(userId)?.channelId === channelId;
     const w = watching.get(userId);
     const endedHere = w?.ended && w.channelId === channelId;
     return liveHere || endedHere ? streamFor(channelId, userId) : null;
@@ -155,7 +156,7 @@ export function getP2PStream(userId: string, channelId: string) {
 
 export const liveOwnersIn = (channelId: string) => [
     ...(streamChannelId === channelId ? [me()] : []),
-    ...(watcherChannelId === channelId ? live.keys() : [])
+    ...Array.from(live).filter(([, l]) => l.channelId === channelId).map(([userId]) => userId)
 ];
 export const activeP2PStreams = () => [myStream(), ...Array.from(watching, ([userId, w]) => streamFor(w.channelId, userId))].filter(s => s != null);
 export const lastP2PStream = () => activeP2PStreams().at(-1) ?? null;
@@ -172,6 +173,8 @@ export function getActiveP2PStream(participant: { stream: Stream; }) {
     const { ownerId } = participant.stream;
     return { state: watching.get(ownerId)?.ended ? "ENDED" : "ACTIVE" };
 }
+
+const isMember = (userId: string) => !!streamChannelId && !!VoiceStateStore.getVoiceStateForChannel(streamChannelId, userId);
 
 function isWatcher(userId: string) {
     if (userId === me()) return watching.size > 0;
@@ -251,8 +254,9 @@ function startPreviews(s: MediaStream) {
         canvas.width = 320;
         canvas.height = Math.round(320 * video.videoHeight / video.videoWidth);
         canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
-        myPreview = canvas.toDataURL("image/jpeg", 0.7);
-        broadcast({ t: "preview", img: myPreview });
+        const img = canvas.toDataURL("image/jpeg", 0.7);
+        myPreview = img;
+        links.forEach((c, userId) => c.open && isMember(userId) && c.send({ t: "preview", img }));
         notify();
     };
     setTimeout(snap, 1000);
@@ -476,12 +480,12 @@ function attachLink(conn: DataConnection, userId: string) {
         conn.peerConnection.onnegotiationneeded = () => negotiate(conn).catch(e => logger.warn("Could not renegotiate the stream", e));
         if (viewers.has(userId) && stream) setTracks(conn.peerConnection, stream.getTracks());
         conn.send({ t: "state", viewers: [...viewers.keys()] });
-        if (myPreview) conn.send({ t: "preview", img: myPreview });
+        if (myPreview && isMember(userId)) conn.send({ t: "preview", img: myPreview });
         logRoute(conn, userId).catch(() => null);
     });
     conn.on("data", d => {
         if (!isMessage(d) || links.get(userId) !== conn) return;
-        if (d.t === "watch") addViewer(conn, userId);
+        if (d.t === "watch" && isMember(userId)) addViewer(conn, userId);
         if (d.t === "unwatch") dropViewer(userId);
         if (d.t === "sdp") acceptAnswer(conn.peerConnection, d.sdp).catch(e => logger.warn("Could not apply the viewer's answer", e));
     });
@@ -556,7 +560,7 @@ async function share(channelId: string, id: string, name?: string) {
     p.on("open", () => announce(p, channelId));
     p.on("connection", conn => {
         const userId = conn.metadata?.userId;
-        if (typeof userId !== "string" || !VoiceStateStore.getVoiceStateForChannel(channelId, userId)) return conn.close();
+        if (typeof userId !== "string") return conn.close();
         attachLink(conn, userId);
     });
 
@@ -639,7 +643,7 @@ function attachLive(conn: DataConnection, userId: string, channelId: string, pre
     conn.on("open", () => {
         const old = live.get(userId);
         if (prefersExisting(old?.conn, conn)) return conn.close();
-        live.set(userId, { conn, viewers: old?.viewers ?? [], preview: old?.preview, preexisting: old?.preexisting ?? preexisting });
+        live.set(userId, { conn, channelId, viewers: old?.viewers ?? [], preview: old?.preview, preexisting: old?.preexisting ?? preexisting });
         if (old && old.conn !== conn) old.conn.close();
         else refresh(userId, channelId);
         notify();
@@ -663,23 +667,35 @@ function attachLive(conn: DataConnection, userId: string, channelId: string, pre
     });
 }
 
-function probe(only?: string) {
-    if (!watcher || !watcherChannelId) return;
+function probe(only?: string, skipOwn = false, guildId = SelectedGuildStore.getGuildId()) {
+    if (!watcher) return;
     const w = watcher;
-    const channelId = watcherChannelId;
+    const states = [
+        ...Object.values(watcherChannelId ? VoiceStateStore.getVoiceStatesForChannel(watcherChannelId) : {}),
+        ...Object.values(guildId ? VoiceStateStore.getVoiceStates(guildId) : {})
+    ];
 
-    for (const userId of Object.keys(VoiceStateStore.getVoiceStatesForChannel(channelId))) {
-        if (userId === me() || live.has(userId) || (only && userId !== only)) continue;
+    for (const { userId, channelId } of states) {
+        if (!channelId || userId === me() || live.get(userId)?.channelId === channelId || (only && userId !== only)) continue;
+        if (skipOwn && channelId === watcherChannelId) continue;
         const conn = dial(w, peerId(channelId, userId));
         if (conn) attachLive(conn, userId, channelId, true);
     }
+}
+
+let scoutedGuild: string | null = null;
+
+export function scout(guildId: string | null) {
+    if (!guildId || guildId === scoutedGuild) return;
+    scoutedGuild = guildId;
+    probe(undefined, true, guildId);
 }
 
 export function stopWatcher() {
     watcherToken++;
     clearInterval(probeTimer);
     watching.forEach((_, userId) => unwatch(userId));
-    live.forEach((_, userId) => refresh(userId, watcherChannelId));
+    live.forEach((l, userId) => refresh(userId, l.channelId));
     watcher?.destroy();
     watcher = null;
     watcherChannelId = null;
@@ -689,13 +705,13 @@ export function stopWatcher() {
     notify();
 }
 
-function createWatcher(Peer: PeerCtor, channelId: string, token: number, named: boolean) {
-    const w = new Peer(named ? watchId(channelId, me()) : undefined);
+function createWatcher(Peer: PeerCtor, channelId: string | null, token: number, named: boolean) {
+    const w = new Peer(named && channelId ? watchId(channelId, me()) : undefined);
     keepSignaling(w, err => {
         w.destroy();
         if (token !== watcherToken) return;
         if (err.type === "unavailable-id" && named) return createWatcher(Peer, channelId, token, false);
-        if (!warned) toast("Couldn't reach the connection server.");
+        if (!warned && channelId) toast("Couldn't reach the connection server.");
         warned = true;
         setTimeout(() => { if (token === watcherToken) createWatcher(Peer, channelId, token, named); }, 10_000);
     });
@@ -707,30 +723,30 @@ function createWatcher(Peer: PeerCtor, channelId: string, token: number, named: 
     });
     watcher = w;
     clearInterval(probeTimer);
-    if (!named) probeTimer = setInterval(() => probe(), 30_000);
+    probeTimer = setInterval(() => probe(undefined, named), 30_000);
 }
 
-async function startWatcher(channelId: string) {
+async function startWatcher(channelId: string | null) {
     stopWatcher();
     const token = watcherToken;
     const Peer = await loadPeer();
     if (!Peer || token !== watcherToken) return;
 
-    createWatcher(Peer, channelId, token, true);
+    createWatcher(Peer, channelId, token, channelId != null);
     watcherChannelId = channelId;
 }
 
 export function onVoiceChannel(channelId: string | null) {
     if (streamChannelId && channelId !== streamChannelId) stopStream();
-    if (channelId === watcherChannelId) return;
-    if (channelId) startWatcher(channelId);
-    else stopWatcher();
+    if (watcher && channelId === watcherChannelId) return;
+    startWatcher(channelId);
 }
 
 export function watch(userId: string) {
     const channelId = SelectedChannelStore.getVoiceChannelId();
     if (!channelId || !isLive(userId)) return false;
     if (userId === me()) return true;
+    if (live.get(userId)?.channelId !== channelId) return false;
     const w = watching.get(userId);
     if (w?.channelId === channelId && !w.ended) return true;
 

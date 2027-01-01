@@ -12,11 +12,11 @@ import definePlugin from "@utils/types";
 import type { User } from "@vencord/discord-types";
 import { FluxDispatcher, Menu, SelectedChannelStore } from "@webpack/common";
 
-import { activeP2PStreams, getActiveP2PStream, getGoLiveSource, getP2PStream, interceptStreamActions, isActiveP2PKey, isLive, isP2PStream, isPreexistingLive, lastP2PStream, liveOwnersIn, myStream, onVoiceChannel, p2pRoute, P2PStore, p2pViewerIds, stopStream, stopWatcher, unwatchSelected, useP2P, usePreview, useStreaming, useWatchingIn } from "./net";
+import { activeP2PStreams, getActiveP2PStream, getGoLiveSource, getP2PStream, interceptStreamActions, isActiveP2PKey, isLive, isP2PStream, isPreexistingLive, lastP2PStream, liveOwnersIn, myStream, onVoiceChannel, p2pRoute, P2PStore, p2pViewerIds, scout, stopStream, stopWatcher, unwatchSelected, useP2P, usePreview, useStreaming, useWatchingIn } from "./net";
 import { renderPip, renderTile, startWatching } from "./ui";
 
 const userContext: NavContextMenuPatchCallback = (children, { user }: { user?: User; }) => {
-    if (!user || !isLive(user.id)) return;
+    if (!user || !isLive(user.id) || !getP2PStream(user.id, SelectedChannelStore.getVoiceChannelId() ?? "")) return;
     children.push(<Menu.MenuItem id="vc-p2p-watch" label={getIntlMessage("WATCH_STREAM")} icon={ScreenshareIcon} action={() => startWatching(user.id)} />);
 };
 
@@ -296,6 +296,9 @@ export default definePlugin({
     flux: {
         VOICE_CHANNEL_SELECT({ channelId }: { channelId: string | null; }) {
             onVoiceChannel(channelId);
+        },
+        CHANNEL_SELECT({ guildId }: { guildId: string | null; }) {
+            scout(guildId);
         }
     },
 
